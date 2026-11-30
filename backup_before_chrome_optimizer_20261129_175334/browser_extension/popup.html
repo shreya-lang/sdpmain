@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SDP Website Discovery</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand-mark">S</div>
+        <div>
+          <h1>SDP AIOps</h1>
+          <p>Website discovery</p>
+        </div>
+      </header>
+
+      <section class="status-card" aria-live="polite">
+        <p><span class="label">Extension</span><strong id="consent-status">Checking…</strong></p>
+        <p><span class="label">Local backend</span><strong id="backend-status">Checking…</strong></p>
+        <p><span class="label">Latest result</span><strong id="last-result">—</strong></p>
+        <p><span class="label">Open-tab scan</span><strong id="open-tabs-result">Not scanned</strong></p>
+        <p><span class="label">Page metrics</span><strong id="page-metrics-status">Disabled</strong></p>
+        <p><span class="label">Latest page metric</span><strong id="last-page-metrics-result">—</strong></p>
+      </section>
+
+      <section class="controls">
+        <h2>Currently open websites</h2>
+        <button id="scan-open-tabs" class="secondary" disabled>Scan tabs in this browser profile</button>
+        <p class="hint">A scan is manual. Chrome will ask for optional tab access; only HTTP(S) site origins and tab counts are sent. Page paths and content are excluded.</p>
+      </section>
+
+      <section class="controls">
+        <h2>Browser discovery</h2>
+        <div class="button-row">
+          <button id="enable" class="primary">Enable</button>
+          <button id="pause">Pause</button>
+          <button id="disable" class="quiet">Disable</button>
+        </div>
+        <p class="hint">Discovery also must be enabled in the SDP dashboard.</p>
+      </section>
+
+      <section class="controls">
+        <h2>Per-tab measurements</h2>
+        <div class="button-row">
+          <button id="enable-page-metrics" class="secondary" disabled>Authorize monitored websites</button>
+          <button id="disable-page-metrics" class="quiet" disabled>Disable measurements</button>
+        </div>
+        <p class="hint">Page metrics are off by default. Chrome will ask for access to each registered, monitored website before collection begins. Background tabs may report less often because browsers throttle their timers.</p>
+      </section>
+
+      <section class="pairing">
+        <h2>Connect to this computer</h2>
+        <label for="pairing-code">One-time pairing code</label>
+        <input id="pairing-code" type="password" autocomplete="off" spellcheck="false">
+        <button id="pair" class="secondary">Pair extension</button>
+        <p class="hint">Generate a code locally with <code>python -m app.browser_discovery --pair</code>.</p>
+      </section>
+
+      <section class="privacy">
+        <h2>Privacy</h2>
+        <p>Discovery sends only a site origin and hostname. Page measurements are separately opt-in and limited to monitored websites you authorize. Each reading includes an opaque tab ID so tabs can be shown separately, plus the origin, JavaScript heap usage when available, and 30-second main-thread long-task counts and duration. Tab titles, page paths, content, cookies, passwords, forms, and login tokens are not collected. These values are not total tab RAM or CPU. Private browsing is disabled.</p>
+      </section>
+      <p id="message" role="status"></p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

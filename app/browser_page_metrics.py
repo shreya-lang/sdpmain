@@ -1,12 +1,10 @@
+import json
 import math
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 from app.browser_discovery import normalize_origin
 from app.database import connect, initialize_database
-from app.multi_app_monitor import store_application_telemetry
-
-
 PAGE_METRICS_SOURCE = "browser_page_metrics"
 MAX_FUTURE_TIMESTAMP_SKEW = timedelta(minutes=5)
 
@@ -24,6 +22,14 @@ def validate_page_metrics(payload, *, now=None):
         raise ValueError("Hostname does not match the website origin.")
     if payload.get("page_url") != origin:
         raise ValueError("Page URL must be the website origin only.")
+
+    tab_id = payload.get("tab_id")
+    if tab_id is not None and (
+        isinstance(tab_id, bool)
+        or not isinstance(tab_id, int)
+        or tab_id < 0
+    ):
+        raise ValueError("Tab ID must be a nonnegative integer.")
 
     timestamp = payload.get("timestamp")
     if not isinstance(timestamp, str) or len(timestamp) > 40:
@@ -92,6 +98,7 @@ def validate_page_metrics(payload, *, now=None):
     return {
         "origin": origin,
         "hostname": hostname,
+        "tab_id": tab_id,
         "timestamp": measured_at.astimezone(timezone.utc).isoformat(),
         "measurement_interval_seconds": interval,
         "javascript_heap_used_bytes": heap_bytes,
@@ -127,15 +134,38 @@ def store_browser_page_metrics(payload, db_path=None, *, now=None):
             "Website is not registered, monitored, and authorized for telemetry."
         )
 
-    reading["application_id"] = row["application_id"]
-    store_application_telemetry(
-        reading,
-        db_path=db_path,
-        source=PAGE_METRICS_SOURCE,
-    )
+    application_id = row["application_id"]
+    reading["application_id"] = application_id
+    stored_timestamp = datetime.fromisoformat(reading["timestamp"])
+    created_at = datetime.now(timezone.utc).isoformat()
+    with closing(connect(db_path)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        while connection.execute(
+            """
+            SELECT 1 FROM application_telemetry
+            WHERE application_id = ? AND timestamp = ?
+            """,
+            (application_id, stored_timestamp.isoformat()),
+        ).fetchone():
+            stored_timestamp += timedelta(microseconds=1)
+        connection.execute(
+            """
+            INSERT INTO application_telemetry (
+                application_id, source, timestamp, data_json,
+                is_simulated, created_at
+            ) VALUES (?, ?, ?, ?, 0, ?)
+            """,
+            (
+                application_id,
+                PAGE_METRICS_SOURCE,
+                stored_timestamp.isoformat(),
+                json.dumps(reading, separators=(",", ":"), allow_nan=False),
+                created_at,
+            ),
+        )
     return {
         "accepted": True,
-        "application_id": row["application_id"],
+        "application_id": application_id,
         "origin": reading["origin"],
         "timestamp": reading["timestamp"],
     }

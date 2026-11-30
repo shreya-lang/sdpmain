@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from contextlib import closing
@@ -27,6 +28,7 @@ def _measurement(origin, hostname, **overrides):
         "origin": origin,
         "page_url": origin,
         "hostname": hostname,
+        "tab_id": 101,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "measurement_interval_seconds": 30,
         "javascript_heap_used_bytes": 64 * 1024 * 1024,
@@ -108,6 +110,59 @@ class BrowserPageMetricsTests(unittest.TestCase):
         )
         self.assertTrue(all(row["application_id"] for row in rows))
 
+    def test_api_persists_the_tab_identifier(self):
+        origin = "https://per-tab.example.test"
+        discover_website(origin, db_path=self.database)
+        response = self.post_metrics(
+            _measurement(
+                origin,
+                "per-tab.example.test",
+                tab_id=42,
+            )
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+
+        with closing(connect(self.database)) as connection:
+            row = connection.execute(
+                """
+                SELECT data_json FROM application_telemetry
+                WHERE application_id = ? AND source = 'browser_page_metrics'
+                """,
+                (response.json["application_id"],),
+            ).fetchone()
+
+        self.assertEqual(json.loads(row["data_json"])["tab_id"], 42)
+
+    def test_api_stores_simultaneous_measurements_from_different_tabs(self):
+        origin = "https://simultaneous.example.test"
+        application = discover_website(origin, db_path=self.database)
+        timestamp = datetime.now(timezone.utc).isoformat()
+
+        for tab_id in (12, 34):
+            response = self.post_metrics(
+                _measurement(
+                    origin,
+                    "simultaneous.example.test",
+                    tab_id=tab_id,
+                    timestamp=timestamp,
+                )
+            )
+            self.assertEqual(response.status_code, 200, response.json)
+
+        with closing(connect(self.database)) as connection:
+            rows = connection.execute(
+                """
+                SELECT data_json FROM application_telemetry
+                WHERE application_id = ? AND source = 'browser_page_metrics'
+                """,
+                (application["application_id"],),
+            ).fetchall()
+
+        self.assertEqual(
+            {json.loads(row["data_json"])["tab_id"] for row in rows},
+            {12, 34},
+        )
+
     def test_unsupported_apis_are_saved_as_unavailable_not_zero(self):
         origin = "https://unsupported.example.test"
         discover_website(origin, db_path=self.database)
@@ -176,6 +231,8 @@ class BrowserPageMetricsTests(unittest.TestCase):
             {**_measurement(origin, "invalid.example.test", page_url=origin + "/private")},
             {**_measurement(origin, "invalid.example.test", timestamp="not-a-time")},
             {**_measurement(origin, "invalid.example.test", measurement_interval_seconds=0)},
+            {**_measurement(origin, "invalid.example.test", tab_id=True)},
+            {**_measurement(origin, "invalid.example.test", tab_id=-1)},
         )
         for payload in invalid_payloads:
             with self.subTest(payload=payload):
@@ -243,6 +300,64 @@ class BrowserPageMetricsTests(unittest.TestCase):
         )
         self.assertEqual(len(alpha_rows), 1)
         self.assertEqual(alpha_rows[0]["Website hostname"], "alpha.example.test")
+
+    def test_dashboard_rows_keep_tabs_for_same_website_separate(self):
+        snapshot = {
+            "applications": [],
+            "telemetry": [
+                {
+                    "application_id": "youtube",
+                    "source": "browser_page_metrics",
+                    "timestamp": "2026-11-28T09:59:00+00:00",
+                    "data": _measurement(
+                        "https://www.youtube.com",
+                        "www.youtube.com",
+                        tab_id=12,
+                        long_task_count=1,
+                    ),
+                },
+                {
+                    "application_id": "youtube",
+                    "source": "browser_page_metrics",
+                    "timestamp": "2026-11-28T10:00:00+00:00",
+                    "data": _measurement(
+                        "https://www.youtube.com",
+                        "www.youtube.com",
+                        tab_id=12,
+                    ),
+                },
+                {
+                    "application_id": "youtube",
+                    "source": "browser_page_metrics",
+                    "timestamp": "2026-11-28T10:01:00+00:00",
+                    "data": _measurement(
+                        "https://www.youtube.com",
+                        "www.youtube.com",
+                        tab_id=34,
+                    ),
+                },
+                {
+                    "application_id": "other",
+                    "source": "browser_page_metrics",
+                    "timestamp": "2026-11-28T10:02:00+00:00",
+                    "data": _measurement(
+                        "https://www.youtube.com",
+                        "www.youtube.com",
+                        tab_id=56,
+                    ),
+                },
+            ],
+        }
+
+        rows = _browser_page_metric_rows(
+            snapshot,
+            selected_application_id="youtube",
+        )
+
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["Tab"] for row in rows}, {"Tab 12", "Tab 34"})
+        tab_12 = next(row for row in rows if row["Tab"] == "Tab 12")
+        self.assertEqual(tab_12["Long-task count"], "2")
 
     def test_page_readings_do_not_replace_health_or_model_telemetry(self):
         origin = "https://pipeline.example.test"

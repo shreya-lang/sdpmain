@@ -248,6 +248,25 @@ class BrowserDiscoveryTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+        origin_omitted = self.client.get(
+            "/api/discovery/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(origin_omitted.status_code, 200)
+
+        wrong_origin = self.client.get(
+            "/api/discovery/status",
+            headers={
+                "Origin": "chrome-extension://" + "b" * 32,
+                "Authorization": f"Bearer {token}",
+            },
+        )
+        self.assertEqual(wrong_origin.status_code, 401)
+        self.assertEqual(
+            wrong_origin.json["error"],
+            "Browser extension is not paired.",
+        )
+
     def test_api_origin_validation_and_database_persistence(self):
         token = self.pair()
         self.enable_discovery(automatic_registration=True)
@@ -500,16 +519,17 @@ class BrowserDiscoveryTests(unittest.TestCase):
         extension_directory = Path(__file__).resolve().parent.parent / "browser_extension"
         manifest = json.loads((extension_directory / "manifest.json").read_text())
         self.assertEqual(manifest["manifest_version"], 3)
+        self.assertEqual(manifest["version"], "1.3.0")
         self.assertEqual(manifest["incognito"], "not_allowed")
         self.assertEqual(
             set(manifest["permissions"]),
-            {"webNavigation", "storage", "scripting"},
+            {"webNavigation", "storage", "scripting", "alarms"},
         )
         self.assertEqual(set(manifest["optional_permissions"]), {"tabs"})
         self.assertEqual(set(manifest["optional_permissions"]), {"tabs"})
         self.assertEqual(
             set(manifest["host_permissions"]),
-            {"http://127.0.0.1:5001/*"},
+            {"http://127.0.0.1:5000/*"},
         )
         self.assertEqual(
             set(manifest["optional_host_permissions"]),
@@ -518,6 +538,8 @@ class BrowserDiscoveryTests(unittest.TestCase):
         background = (extension_directory / "background.js").read_text()
         self.assertIn("origin,", background)
         self.assertNotIn("cookies", background)
+        self.assertIn("chrome.tabs.discard", background)
+        self.assertNotIn("chrome.tabs.remove", background)
 
 
 if __name__ == "__main__":

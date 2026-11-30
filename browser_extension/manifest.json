@@ -1,18 +1,19 @@
 {
   "manifest_version": 3,
   "name": "SDP Website Discovery",
-  "version": "1.0.0",
-  "description": "Opt-in discovery of website origins for the local SDP AIOps platform.",
+  "version": "1.3.0",
+  "description": "Opt-in website discovery and safe resource-aware browser optimization for the local SDP AIOps platform.",
   "permissions": [
     "webNavigation",
     "storage",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "optional_permissions": [
     "tabs"
   ],
   "host_permissions": [
-    "http://127.0.0.1:5001/*"
+    "http://127.0.0.1:5000/*"
   ],
   "optional_host_permissions": [
     "http://*/*",

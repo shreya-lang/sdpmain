@@ -1,0 +1,702 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run SDP Application",
+			"type": "shell",
+			"command": "python app/main.py",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Run SDP Monitor",
+			"type": "shell",
+			"command": "python app/monitor.py",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Run SDP Dashboard",
+			"type": "shell",
+			"command": "python -m streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Run SDP Testing Panel",
+			"type": "shell",
+			"command": "python -m streamlit run testing_website/test_app.py --server.address 127.0.0.1 --server.port 8502",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Probe SDP Testing Panel",
+			"type": "shell",
+			"command": "curl.exe -I --max-time 10 http://127.0.0.1:8502",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Probe SDP Dashboard",
+			"type": "shell",
+			"command": "curl.exe -I --max-time 10 http://127.0.0.1:8501",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Probe SDP Flask",
+			"type": "shell",
+			"command": "curl.exe -I --max-time 10 http://127.0.0.1:5000",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Find Streamlit Dashboard Process",
+			"type": "shell",
+			"command": "tasklist /FI \"IMAGENAME eq python.exe\"",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Find Streamlit Processes",
+			"type": "shell",
+			"command": "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object CommandLine -Match 'streamlit|dashboard/app.py' | Select-Object ProcessId,CommandLine",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Find Streamlit Python Processes",
+			"type": "shell",
+			"command": "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and $_.CommandLine -match 'streamlit|dashboard/app.py' } | Select-Object ProcessId,CommandLine",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Restart SDP Dashboard",
+			"type": "shell",
+			"command": "Stop-Process -Id 30332,9400 -Force -ErrorAction SilentlyContinue; python -m streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Verify Dashboard Imports",
+			"type": "shell",
+			"command": "python -c \"import sys; sys.path.insert(0, r'C:\\Users\\shreya\\SDP_main\\dashboard'); sys.path.insert(0, r'C:\\Users\\shreya\\SDP_main'); from dashboard.ops_dashboard import run_dashboard; from app.database import connect; print('imports OK:', run_dashboard.__module__, connect.__module__)\"",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Verify Dashboard Imports 2",
+			"type": "shell",
+			"command": "python -c 'import sys; sys.path.insert(0, r\"C:\\Users\\shreya\\SDP_main\\dashboard\"); sys.path.insert(0, r\"C:\\Users\\shreya\\SDP_main\"); from dashboard.ops_dashboard import run_dashboard; from app.database import connect; print(\"imports OK\", run_dashboard.__module__, connect.__module__)'",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Verify Dashboard HTTP",
+			"type": "shell",
+			"command": "curl.exe -I --max-time 10 http://127.0.0.1:8501",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Run Discovery And Monitor Tests",
+			"type": "shell",
+			"command": "python -m pytest tests/test_browser_discovery.py tests/test_database_migration.py tests/test_application_registry.py tests/test_multi_app_monitor.py -q",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Run Browser Discovery Tests",
+			"type": "shell",
+			"command": "python -m unittest discover -s tests -p test_browser_discovery.py -v",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Re-run Discovery Tests",
+			"type": "shell",
+			"command": "python -m unittest discover -s tests -p test_browser_discovery.py -v",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Re-run Discovery Tests Final",
+			"type": "shell",
+			"command": "python -m unittest discover -s tests -p test_browser_discovery.py -v",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Run Complete Project Test Suite Phase 9",
+			"type": "shell",
+			"command": "python -m unittest discover -s tests -v",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Review Phase 9 Changes",
+			"type": "shell",
+			"command": "git status --short; git diff --stat; git diff --check",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Check Browser Extension Syntax",
+			"type": "shell",
+			"command": "node --check browser_extension/background.js; node --check browser_extension/popup.js; python -m json.tool browser_extension/manifest.json",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Find Flask Process",
+			"type": "shell",
+			"command": "Get-NetTCPConnection -LocalPort 5000 -State Listen | Select-Object -ExpandProperty OwningProcess",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Validate Extension Assets",
+			"type": "shell",
+			"command": "node --check browser_extension/background.js; node --check browser_extension/popup.js; python -m json.tool browser_extension/manifest.json",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Identify Active SDP Services",
+			"type": "shell",
+			"command": "Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in 5000,8501 } | Select-Object LocalPort,OwningProcess",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Find SDP Server Processes",
+			"type": "shell",
+			"command": "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'streamlit.*dashboard/app.py|python.*app/main.py' } | Select-Object ProcessId,CommandLine",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Inspect SDP Server Commands",
+			"type": "shell",
+			"command": "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'streamlit.*dashboard/app.py|python.*app/main.py' } | Format-List ProcessId,CommandLine",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Find Dashboard Port Owner",
+			"type": "shell",
+			"command": "netstat -ano | Select-String ':8501|:5000'",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Inspect Dashboard Process Tree",
+			"type": "shell",
+			"command": "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -in 30776,12316 } | Select-Object ProcessId,ParentProcessId,Name,CommandLine",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Start Updated SDP Flask API",
+			"type": "shell",
+			"command": "python app/main.py",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Restart Updated SDP Dashboard",
+			"type": "shell",
+			"command": "Stop-Process -Id 12316,30776 -Force; python -m streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Check Test Suite Process",
+			"type": "shell",
+			"command": "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'unittest discover -s tests -v' } | Select-Object ProcessId,CommandLine",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Inspect Test Suite Process",
+			"type": "shell",
+			"command": "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq 27864 -or $_.ParentProcessId -eq 27864 } | Format-List ProcessId,ParentProcessId,CommandLine",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Run Complete Project Tests Phase 9 Final",
+			"type": "shell",
+			"command": "python -m unittest discover -s tests -v",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Run SDP Pairing Backend 5001",
+			"type": "shell",
+			"command": "$env:SDP_PORT = \"5001\"; python app/main.py",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "SDP Flask Backend",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"app\\main.py"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "SDP System Monitor",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"app\\monitor.py"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "SDP Streamlit Dashboard",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-m",
+				"streamlit",
+				"run",
+				"dashboard\\app.py",
+				"--server.address",
+				"127.0.0.1",
+				"--server.port",
+				"8501"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Validate SDP Dashboard Changes",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-m",
+				"unittest",
+				"tests.test_browser_optimizer_dashboard",
+				"-v"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Inspect Optimizer Database State",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-c",
+				"import sqlite3,datetime; c=sqlite3.connect(r'data\\incidents.sqlite3'); print([r[0] for r in c.execute(\"select name from sqlite_master where type='table' and name like 'browser_%'\")]); print(c.execute('select * from browser_optimizer_settings').fetchall()); print(c.execute('select * from browser_optimizer_control').fetchall()); print(c.execute('select extension_id,tab_id,origin,captured_at from browser_tab_snapshots order by captured_at desc limit 10').fetchall())"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Inspect Optimizer State 2",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-c",
+				"import sqlite3; c=sqlite3.connect('data/incidents.sqlite3'); print(c.execute(\"select name from sqlite_master where type='table' and name like 'browser_%'\").fetchall()); print('settings', c.execute('select * from browser_optimizer_settings').fetchall()); print('control', c.execute('select * from browser_optimizer_control').fetchall()); print('snapshots', c.execute('select extension_id,tab_id,origin,captured_at from browser_tab_snapshots order by captured_at desc limit 10').fetchall())"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Check Extension JavaScript",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"--check",
+				"browser_extension\\popup.js"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Check Extension Background JavaScript",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"--check",
+				"browser_extension\\background.js"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Test Optimizer Reconnect Fix 2",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-m",
+				"unittest",
+				"tests.test_browser_optimizer_dashboard",
+				"-v"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Restart SDP Flask Backend",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-c",
+				"import psutil; import sys; pids=set();\nfor c in psutil.net_connections(kind='inet'):\n    if c.status==psutil.CONN_LISTEN and c.laddr and c.laddr.port==5000:\n        pids.add(c.pid)\nfor pid in pids:\n    if pid:\n        try:\n            psutil.Process(pid).terminate(); print('terminated',pid)\n        except Exception as e:\n            print('skip',pid,e)"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Restart SDP Flask Backend 2",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-c",
+				"import psutil; pids={c.pid for c in psutil.net_connections(kind='inet') if c.status==psutil.CONN_LISTEN and c.laddr and c.laddr.port==5000};\nfor pid in pids:\n  if pid:\n    try: psutil.Process(pid).terminate(); print('terminated', pid)\n    except Exception as e: print('skip', pid, e)"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Stop Flask Port 5000",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"C:\\Users\\shreya\\.copilot\\session-state\\2c435b8d-260e-4a59-85f0-aa23568d71dc\\files\\restart_flask_port.py"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "SDP Flask Backend Restarted",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"app\\main.py"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Verify SDP Flask Health",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-c",
+				"import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=5); print(r.status, r.read().decode())"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Verify SDP Flask Health 2",
+			"type": "shell",
+			"command": "curl",
+			"args": [
+				"-s",
+				"-o",
+				"NUL",
+				"-w",
+				"%{http_code}",
+				"http://127.0.0.1:5000/health"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Verify SDP Flask Health 3",
+			"type": "shell",
+			"command": "powershell",
+			"args": [
+				"-NoProfile",
+				"-Command",
+				"(Invoke-RestMethod -Uri 'http://127.0.0.1:5000/health').application_status"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Inspect Optimizer Connection State",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"C:\\Users\\shreya\\.copilot\\session-state\\2c435b8d-260e-4a59-85f0-aa23568d71dc\\files\\inspect_optimizer_db.py"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Test Explicit Optimizer Heartbeat",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-m",
+				"unittest",
+				"tests.test_browser_optimizer_dashboard",
+				"-v"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Check Heartbeat Background Syntax",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"--check",
+				"browser_extension\\background.js"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Check Heartbeat Popup Syntax",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"--check",
+				"browser_extension\\popup.js"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Stop Flask Before Heartbeat Restart",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"C:\\Users\\shreya\\.copilot\\session-state\\2c435b8d-260e-4a59-85f0-aa23568d71dc\\files\\stop_flask_port.py"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Start Flask With Optimizer Heartbeat",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"app\\main.py"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Probe Live Backend Routes",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"C:\\Users\\shreya\\.copilot\\session-state\\2c435b8d-260e-4a59-85f0-aa23568d71dc\\files\\check_live_optimizer_api.py"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Probe Heartbeat Route",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"C:\\Users\\shreya\\.copilot\\session-state\\2c435b8d-260e-4a59-85f0-aa23568d71dc\\files\\check_live_optimizer_api.py"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Identify Flask Process",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"C:\\Users\\shreya\\.copilot\\session-state\\2c435b8d-260e-4a59-85f0-aa23568d71dc\\files\\inspect_port5000_processes.py"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Test Optimizer Heartbeat Compatibility",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-m",
+				"unittest",
+				"tests.test_browser_optimizer.BrowserOptimizerTests.test_reenabling_optimizer_refreshes_extension_connection",
+				"-v"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Validate Extension Popup Syntax",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"--check",
+				"browser_extension\\popup.js"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Validate Extension Worker Syntax 2",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"--check",
+				"browser_extension\\background.js"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Verify Popup JavaScript Syntax",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"--check",
+				"browser_extension\\popup.js"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Inspect Project Working Tree",
+			"type": "shell",
+			"command": "git",
+			"args": [
+				"status",
+				"--short"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Read Existing Demo Telemetry",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"C:\\Users\\shreya\\.copilot\\session-state\\2c435b8d-260e-4a59-85f0-aa23568d71dc\\files\\qa_read_existing_metrics.py"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Summarize Existing Metrics",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"C:\\Users\\shreya\\.copilot\\session-state\\2c435b8d-260e-4a59-85f0-aa23568d71dc\\files\\qa_read_existing_metrics.py"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

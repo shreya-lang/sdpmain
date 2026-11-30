@@ -21,6 +21,7 @@ if str(BASE_DIR) not in sys.path:
 
 from app import self_healing
 from app.database import LEGACY_FLASK_APPLICATION_ID
+from app.browser_optimizer_coordinator import BrowserOptimizationCoordinator
 from app.multi_app_monitor import (
     start_monitoring,
     stop_monitoring,
@@ -136,6 +137,7 @@ previous_network = psutil.net_io_counters()
 previous_sample_time = time.monotonic()
 previous_api_metrics = None
 legacy_consecutive_failure_count = 0
+browser_optimization_coordinator = BrowserOptimizationCoordinator()
 psutil.cpu_percent(interval=None)
 
 try:
@@ -151,6 +153,28 @@ try:
 
         memory_usage = memory.percent
         available_memory = round(memory.available / (1024 * 1024), 2)
+        try:
+            optimizer_result = browser_optimization_coordinator.process_sample(
+                cpu_usage=cpu,
+                memory_usage=memory_usage,
+                available_memory_mb=available_memory,
+            )
+        except (OSError, RuntimeError, sqlite3.Error, ValueError):
+            logging.getLogger(__name__).exception(
+                "Browser optimization coordinator failed; system monitoring "
+                "will continue."
+            )
+        else:
+            if optimizer_result["status"] in {
+                "queued",
+                "dry_run",
+                "extension_disconnected",
+            }:
+                logging.getLogger(__name__).info(
+                    "Browser optimization evaluation: %s (%s command(s) queued).",
+                    optimizer_result["status"],
+                    optimizer_result["commands_queued"],
+                )
 
         disk_usage = psutil.disk_usage(str(BASE_DIR.anchor)).percent
         network = psutil.net_io_counters()

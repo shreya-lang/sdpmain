@@ -17,7 +17,6 @@ from urllib.request import (
     HTTPSHandler,
     HTTPRedirectHandler,
     ProxyHandler,
-    Request,
     build_opener,
 )
 
@@ -1051,26 +1050,43 @@ def _authorize_discovery_request():
             return jsonify(error="Pairing rate limit exceeded."), 429
         return None
 
-    extension_id = _extension_id(origin)
-    if extension_id is None or extension_id != _paired_extension_id(db_path):
-        return jsonify(error="Browser extension is not paired."), 401
     authorization = request.headers.get("Authorization", "")
     scheme, _, token = authorization.partition(" ")
     if scheme.casefold() != "bearer" or not token:
         return jsonify(error="Bearer authentication is required."), 401
+    token_hash = _hash_secret(token)
     with closing(connect(db_path)) as connection:
-        row = connection.execute(
-            """
-            SELECT token_hash FROM discovery_credentials
-            WHERE extension_id = ? AND revoked_at IS NULL
-            """,
-            (extension_id,),
-        ).fetchone()
-    if row is None or not hmac.compare_digest(
-        row["token_hash"],
-        _hash_secret(token),
-    ):
-        return jsonify(error="Browser extension authentication failed."), 401
+        if origin:
+            extension_id = _extension_id(origin)
+            if (
+                extension_id is None
+                or extension_id != _paired_extension_id(db_path)
+            ):
+                return jsonify(error="Browser extension is not paired."), 401
+            row = connection.execute(
+                """
+                SELECT token_hash FROM discovery_credentials
+                WHERE extension_id = ? AND revoked_at IS NULL
+                """,
+                (extension_id,),
+            ).fetchone()
+            if row is None or not hmac.compare_digest(
+                row["token_hash"],
+                token_hash,
+            ):
+                return jsonify(error="Browser extension authentication failed."), 401
+        else:
+            # Chrome extension requests can omit Origin; the paired bearer token
+            # identifies the extension while the loopback check remains required.
+            row = connection.execute(
+                """
+                SELECT extension_id, token_hash FROM discovery_credentials
+                WHERE token_hash = ? AND revoked_at IS NULL
+                """,
+                (token_hash,),
+            ).fetchone()
+            if row is None:
+                return jsonify(error="Browser extension authentication failed."), 401
     if not _rate_limit(f"api:{row['token_hash']}", REQUEST_LIMIT, REQUEST_WINDOW_SECONDS):
         return jsonify(error="Discovery API rate limit exceeded."), 429
     return None

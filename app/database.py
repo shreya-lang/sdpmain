@@ -592,8 +592,173 @@ def initialize_database(db_path=None):
                 excluded_at TEXT NOT NULL,
                 restored_at TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS browser_optimizer_settings (
+                extension_id TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL DEFAULT 0
+                    CHECK (enabled IN (0, 1)),
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS browser_tab_snapshots (
+                extension_id TEXT NOT NULL,
+                tab_id INTEGER NOT NULL CHECK (tab_id >= 0),
+                origin TEXT NOT NULL,
+                active INTEGER NOT NULL CHECK (active IN (0, 1)),
+                pinned INTEGER NOT NULL CHECK (pinned IN (0, 1)),
+                audible INTEGER NOT NULL CHECK (audible IN (0, 1)),
+                discarded INTEGER NOT NULL CHECK (discarded IN (0, 1)),
+                protected INTEGER NOT NULL CHECK (protected IN (0, 1)),
+                status TEXT NOT NULL
+                    CHECK (status IN ('loading', 'complete', 'unknown')),
+                last_accessed INTEGER,
+                captured_at TEXT NOT NULL,
+                PRIMARY KEY (extension_id, tab_id)
+            );
+            CREATE INDEX IF NOT EXISTS browser_tab_snapshots_origin
+                ON browser_tab_snapshots(extension_id, origin);
+
+            CREATE TABLE IF NOT EXISTS browser_optimization_commands (
+                command_id TEXT PRIMARY KEY,
+                extension_id TEXT NOT NULL,
+                operation TEXT NOT NULL CHECK (operation IN ('discard_tab')),
+                tab_id INTEGER NOT NULL CHECK (tab_id >= 0),
+                origin TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN (
+                        'pending', 'claimed', 'succeeded', 'failed', 'skipped',
+                        'cancelled'
+                    )),
+                result_code TEXT
+                    CHECK (result_code IS NULL OR result_code IN (
+                        'discarded', 'tab_missing', 'state_changed',
+                        'protected', 'already_discarded', 'api_error'
+                    )),
+                created_at TEXT NOT NULL,
+                claimed_at TEXT,
+                completed_at TEXT,
+                UNIQUE (extension_id, command_id)
+            );
+            CREATE INDEX IF NOT EXISTS browser_optimization_commands_pending
+                ON browser_optimization_commands(extension_id, status, created_at);
+
+            CREATE TABLE IF NOT EXISTS browser_optimization_actions (
+                command_id TEXT PRIMARY KEY
+                    REFERENCES browser_optimization_commands(command_id)
+                    ON DELETE CASCADE,
+                extension_id TEXT NOT NULL,
+                operation TEXT NOT NULL CHECK (operation IN ('discard_tab')),
+                tab_id INTEGER NOT NULL CHECK (tab_id >= 0),
+                origin TEXT NOT NULL,
+                result_code TEXT NOT NULL CHECK (result_code IN (
+                    'discarded', 'tab_missing', 'state_changed',
+                    'protected', 'already_discarded', 'api_error'
+                )),
+                executed_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS browser_optimization_actions_history
+                ON browser_optimization_actions(extension_id, executed_at DESC);
+
+            CREATE TABLE IF NOT EXISTS browser_optimizer_control (
+                control_id INTEGER PRIMARY KEY CHECK (control_id = 1),
+                enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+                dry_run INTEGER NOT NULL DEFAULT 1 CHECK (dry_run IN (0, 1)),
+                cpu_threshold REAL NOT NULL DEFAULT 85,
+                memory_threshold REAL NOT NULL DEFAULT 85,
+                consecutive_samples INTEGER NOT NULL DEFAULT 3,
+                cooldown_seconds INTEGER NOT NULL DEFAULT 300,
+                max_actions_per_cycle INTEGER NOT NULL DEFAULT 3,
+                manual_trigger INTEGER NOT NULL DEFAULT 0
+                    CHECK (manual_trigger IN (0, 1)),
+                last_cycle_at TEXT,
+                updated_at TEXT NOT NULL
+            );
+            INSERT OR IGNORE INTO browser_optimizer_control (control_id, updated_at)
+            VALUES (1, CURRENT_TIMESTAMP);
+
+            CREATE TABLE IF NOT EXISTS browser_optimizer_protected_origins (
+                origin TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS browser_optimization_cycles (
+                cycle_id TEXT PRIMARY KEY,
+                extension_id TEXT,
+                triggered_at TEXT NOT NULL,
+                cpu_usage REAL NOT NULL,
+                memory_usage REAL NOT NULL,
+                available_memory_mb REAL NOT NULL,
+                manual INTEGER NOT NULL CHECK (manual IN (0, 1)),
+                dry_run INTEGER NOT NULL CHECK (dry_run IN (0, 1)),
+                candidate_count INTEGER NOT NULL DEFAULT 0,
+                action_count INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL,
+                evaluation_sample_count INTEGER NOT NULL DEFAULT 0,
+                evaluation_cpu_sum REAL NOT NULL DEFAULT 0,
+                evaluation_memory_sum REAL NOT NULL DEFAULT 0,
+                evaluation_available_memory_sum REAL NOT NULL DEFAULT 0,
+                evaluation_started_at TEXT,
+                evaluation_result TEXT,
+                evaluated_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS browser_optimization_cycles_pending
+                ON browser_optimization_cycles(evaluated_at, triggered_at);
+
+            CREATE TABLE IF NOT EXISTS browser_optimization_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                command_id TEXT UNIQUE,
+                cycle_id TEXT,
+                extension_id TEXT NOT NULL,
+                operation TEXT NOT NULL CHECK (operation = 'discard_tab'),
+                tab_id INTEGER,
+                origin TEXT,
+                trigger_cpu REAL,
+                trigger_memory REAL,
+                trigger_available_memory_mb REAL,
+                manual INTEGER NOT NULL DEFAULT 0 CHECK (manual IN (0, 1)),
+                dry_run INTEGER NOT NULL DEFAULT 0 CHECK (dry_run IN (0, 1)),
+                action_attempted INTEGER NOT NULL DEFAULT 0
+                    CHECK (action_attempted IN (0, 1)),
+                result_code TEXT NOT NULL,
+                failure_reason TEXT,
+                occurred_at TEXT NOT NULL,
+                completed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS browser_optimization_events_history
+                ON browser_optimization_events(extension_id, occurred_at DESC);
             """
         )
+        command_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(browser_optimization_commands)"
+            ).fetchall()
+        }
+        additive_command_columns = {
+            "source": "TEXT NOT NULL DEFAULT 'manual'",
+            "expected_last_accessed": "INTEGER",
+            "cycle_id": "TEXT",
+            "trigger_cpu": "REAL",
+            "trigger_memory": "REAL",
+            "trigger_available_memory_mb": "REAL",
+        }
+        for column, declaration in additive_command_columns.items():
+            if column not in command_columns:
+                connection.execute(
+                    "ALTER TABLE browser_optimization_commands "
+                    f"ADD COLUMN {column} {declaration}"
+                )
+        cycle_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(browser_optimization_cycles)"
+            ).fetchall()
+        }
+        if "evaluation_started_at" not in cycle_columns:
+            connection.execute(
+                "ALTER TABLE browser_optimization_cycles "
+                "ADD COLUMN evaluation_started_at TEXT"
+            )
 
 
 def table_names(db_path=None):

@@ -15,6 +15,7 @@ if PROJECT_ROOT in sys.path:
 sys.path.insert(0, PROJECT_ROOT)
 
 from app.browser_discovery import browser_discovery
+from app.browser_optimizer import browser_optimizer
 from app.database import DATABASE_FILE
 
 # Create Flask application
@@ -23,6 +24,7 @@ app.config["SDP_DATABASE_PATH"] = DATABASE_FILE
 app.config["SDP_PORT"] = int(os.environ.get("SDP_PORT", "5000"))
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 app.register_blueprint(browser_discovery)
+app.register_blueprint(browser_optimizer)
 
 _request_metrics_lock = threading.Lock()
 _request_metrics = {

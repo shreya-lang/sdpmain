@@ -23,6 +23,12 @@ from app.browser_discovery import (
     restore_discovery,
 )
 from app.browser_process_metrics import sample_chrome_process_metrics
+from app.browser_optimizer import (
+    get_dashboard_optimizer_state,
+    request_dashboard_optimizer_trigger,
+    save_dashboard_optimizer_settings,
+    set_dashboard_protected_origin,
+)
 from app.database import connect
 from app.health_forecast import forecast_threshold_crossings
 from testing_website.demo_app import DEMO_APPLICATIONS
@@ -237,6 +243,53 @@ def _metric_text(value, unit="", precision=1):
     if number is None:
         return "—"
     return f"{number:,.{precision}f}{unit}"
+
+
+def _browser_system_pressure(system_metrics, control, *, now=None):
+    required = {
+        "timestamp",
+        "cpu_usage",
+        "memory_usage",
+        "available_memory_mb",
+    }
+    if system_metrics.empty or not required.issubset(system_metrics.columns):
+        return None
+    sample = system_metrics.iloc[-1]
+    timestamp = _decode_time(sample.get("timestamp"))
+    current_time = now or datetime.now().astimezone()
+    if timestamp is None:
+        return None
+    age = (current_time - timestamp).total_seconds()
+    if age < -5 or age > 60:
+        return None
+    cpu = _number(sample.get("cpu_usage"))
+    memory = _number(sample.get("memory_usage"))
+    available = _number(sample.get("available_memory_mb"))
+    if (
+        cpu is None
+        or memory is None
+        or available is None
+        or not 0 <= cpu <= 100
+        or not 0 <= memory <= 100
+        or available < 0
+    ):
+        return None
+    cpu_pressure = cpu >= control["cpu_threshold"]
+    ram_pressure = (
+        memory >= control["memory_threshold"] or available <= 1024
+    )
+    pressure = [
+        label
+        for label, active in (("CPU", cpu_pressure), ("RAM", ram_pressure))
+        if active
+    ]
+    return {
+        "timestamp": timestamp,
+        "cpu": cpu,
+        "memory": memory,
+        "available_memory_mb": available,
+        "status": " + ".join(pressure) + " pressure" if pressure else "Healthy",
+    }
 
 
 def _visible(rows, include_simulated):
@@ -577,10 +630,19 @@ def _application_rows(snapshot, include_simulated):
     return output
 
 
-def _browser_page_metric_rows(snapshot, selected_origin="All websites"):
+def _browser_page_metric_rows(
+    snapshot,
+    selected_origin="All websites",
+    selected_application_id=None,
+):
     latest = {}
     for row in snapshot["telemetry"]:
         if row.get("source") != "browser_page_metrics":
+            continue
+        if (
+            selected_application_id is not None
+            and row.get("application_id") != selected_application_id
+        ):
             continue
         data = row.get("data") or {}
         origin = data.get("origin")
@@ -588,14 +650,27 @@ def _browser_page_metric_rows(snapshot, selected_origin="All websites"):
             continue
         if selected_origin != "All websites" and origin != selected_origin:
             continue
-        latest.setdefault(origin, (row, data))
+        tab_id = data.get("tab_id")
+        if (
+            isinstance(tab_id, bool)
+            or not isinstance(tab_id, int)
+            or tab_id < 0
+        ):
+            tab_id = None
+        key = (row.get("application_id"), origin, tab_id)
+        existing = latest.get(key)
+        if existing is None or str(row.get("timestamp") or "") > str(
+            existing[0].get("timestamp") or ""
+        ):
+            latest[key] = (row, data)
 
     output = []
-    for origin, (row, data) in sorted(
+    for (application_id, origin, tab_id), (row, data) in sorted(
         latest.items(),
         key=lambda item: (
             str(item[1][0].get("timestamp") or ""),
-            str(item[1][1].get("hostname") or item[0]).casefold(),
+            str(item[1][1].get("hostname") or item[0][1]).casefold(),
+            item[0][2] if item[0][2] is not None else -1,
         ),
         reverse=True,
     ):
@@ -617,6 +692,7 @@ def _browser_page_metric_rows(snapshot, selected_origin="All websites"):
         )
         output.append({
             "Website hostname": data.get("hostname") or origin,
+            "Tab": f"Tab {tab_id}" if tab_id is not None else "Unknown tab",
             "JavaScript heap usage": (
                 f"{_metric_text(heap_value / (1024 * 1024), ' MiB')}"
                 if heap_available
@@ -646,6 +722,8 @@ def _browser_page_metric_rows(snapshot, selected_origin="All websites"):
                 f"long tasks: {'Available' if tasks_available else 'Unavailable'}"
             ),
             "_origin": origin,
+            "_application_id": application_id,
+            "_tab_id": tab_id,
         })
     return output
 
@@ -766,7 +844,7 @@ def render_overview(snapshot, system_metrics, include_simulated):
 
     _section_heading(
         "Browser Page Metrics",
-        "Latest periodic reading from an authorized tab per website; values are not combined across tabs. JavaScript heap is not total website RAM, and long-task duration is not CPU usage.",
+        "Latest reading per authorized browser tab. JavaScript heap is not total tab RAM, and long-task duration is not CPU usage.",
     )
     page_metric_rows = _browser_page_metric_rows(snapshot)
     if page_metric_rows:
@@ -936,7 +1014,268 @@ def render_registry(snapshot, include_simulated):
                 )
 
 
-def render_browser_discovery():
+def render_browser_optimizer_section(system_metrics):
+    try:
+        state = get_dashboard_optimizer_state(DATABASE_FILE)
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+        st.error(f"Could not load browser optimization state: {error}")
+        return
+
+    notice = st.session_state.pop("browser_optimizer_notice", None)
+    if notice:
+        st.success(notice)
+
+    _section_heading(
+        "Browser resource optimization",
+        "Controls for the paired extension. The backend queues permitted actions; Chrome performs and verifies any discard.",
+    )
+    status_columns = st.columns(5)
+    status_values = (
+        ("Browser optimization", "Enabled" if state["extension_enabled"] else "Disabled"),
+        ("Autonomous optimization", "Enabled" if state["enabled"] else "Disabled"),
+        (
+            "Extension connection",
+            "Connected" if state["extension_connected"] else "Disconnected",
+        ),
+        ("Current mode", state["mode"]),
+        ("Last optimization", _time_label(state["last_optimization_time"])),
+    )
+    for column, (label, value) in zip(status_columns, status_values):
+        with column:
+            _kpi(label, value, "Current local optimizer state", "◉", ACCENTS[0])
+
+    if not state["extension_enabled"]:
+        st.warning(
+            "Browser optimization is disabled in the extension. Enable it in the "
+            "extension popup before turning on autonomous optimization."
+        )
+    elif not state["extension_connected"]:
+        st.warning(
+            "The paired extension is not currently connected. Optimization "
+            "requests and manual triggers will fail safely until it reconnects."
+        )
+
+    _section_heading(
+        "Browser tab statistics",
+        "Counts use the latest fresh origin-only snapshot; stale snapshots are excluded.",
+    )
+    tab_stats = state["tab_statistics"]
+    stat_labels = {
+        "total": "Total monitored tabs",
+        "active": "Active tabs",
+        "inactive": "Inactive tabs",
+        "eligible": "Eligible tabs",
+        "pinned": "Pinned tabs",
+        "audible": "Audible tabs",
+        "protected": "Protected tabs",
+        "discarded": "Discarded tabs",
+    }
+    for labels in (
+        ("total", "active", "inactive", "eligible"),
+        ("pinned", "audible", "protected", "discarded"),
+    ):
+        columns = st.columns(4)
+        for column, key in zip(columns, labels):
+            with column:
+                _kpi(
+                    stat_labels[key],
+                    tab_stats[key],
+                    "Fresh tab snapshot",
+                    "▦",
+                    ACCENTS[1],
+                )
+
+    pressure = _browser_system_pressure(system_metrics, state["control"])
+    _section_heading(
+        "System pressure",
+        "Latest fresh host sample from the existing monitor; no tab RAM savings are estimated.",
+    )
+    if pressure is None:
+        st.info("Current system pressure is unavailable because the latest sample is missing or stale.")
+    else:
+        columns = st.columns(4)
+        for column, label, value in zip(
+            columns,
+            ("CPU usage", "RAM usage", "Available memory", "Pressure status"),
+            (
+                _metric_text(pressure["cpu"], "%"),
+                _metric_text(pressure["memory"], "%"),
+                _metric_text(pressure["available_memory_mb"] / 1024, " GiB"),
+                pressure["status"],
+            ),
+        ):
+            with column:
+                _kpi(label, value, "Latest system sample", "⌁", ACCENTS[2])
+
+    _section_heading(
+        "Optimization controls",
+        "Autonomous optimization is off by default. Keep dry-run enabled until you have reviewed candidates and protections.",
+    )
+    with st.form("browser_optimizer_settings_form"):
+        enabled = st.checkbox(
+            "Enable autonomous optimization",
+            value=bool(state["control"]["enabled"]),
+        )
+        dry_run = st.checkbox(
+            "Dry-run mode (record candidates without sending Chrome commands)",
+            value=bool(state["control"]["dry_run"]),
+        )
+        cpu_threshold = st.number_input(
+            "CPU pressure threshold (%)",
+            min_value=50.0,
+            max_value=100.0,
+            step=1.0,
+            value=float(state["control"]["cpu_threshold"]),
+        )
+        memory_threshold = st.number_input(
+            "RAM pressure threshold (%)",
+            min_value=50.0,
+            max_value=100.0,
+            step=1.0,
+            value=float(state["control"]["memory_threshold"]),
+        )
+        consecutive_samples = st.number_input(
+            "Consecutive pressure samples",
+            min_value=3,
+            max_value=20,
+            step=1,
+            value=int(state["control"]["consecutive_samples"]),
+        )
+        cooldown_seconds = st.number_input(
+            "Cooldown between cycles (seconds)",
+            min_value=60,
+            max_value=3600,
+            step=30,
+            value=int(state["control"]["cooldown_seconds"]),
+        )
+        max_actions_per_cycle = st.number_input(
+            "Maximum tabs per cycle",
+            min_value=1,
+            max_value=10,
+            step=1,
+            value=int(state["control"]["max_actions_per_cycle"]),
+        )
+        live_confirmation = st.checkbox(
+            "I understand live mode can discard eligible inactive tabs.",
+            value=False,
+        )
+        save_settings = st.form_submit_button("Save browser optimization settings")
+    if save_settings:
+        if enabled and not dry_run and not live_confirmation:
+            st.error("Confirm the live-mode warning before enabling live discards.")
+        else:
+            try:
+                save_dashboard_optimizer_settings(
+                    {
+                        "enabled": enabled,
+                        "dry_run": dry_run,
+                        "cpu_threshold": cpu_threshold,
+                        "memory_threshold": memory_threshold,
+                        "consecutive_samples": consecutive_samples,
+                        "cooldown_seconds": cooldown_seconds,
+                        "max_actions_per_cycle": max_actions_per_cycle,
+                    },
+                    db_path=DATABASE_FILE,
+                )
+                st.session_state["browser_optimizer_notice"] = (
+                    "Browser optimization settings saved."
+                )
+                st.rerun()
+            except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+                st.error(f"Could not save browser optimization settings: {error}")
+
+    with st.form("browser_optimizer_manual_trigger_form"):
+        manual_confirmation = st.checkbox(
+            "Confirm one manual evaluation. With dry-run off, it may discard "
+            "eligible inactive tabs."
+        )
+        trigger = st.form_submit_button("Run manual optimization evaluation")
+    if trigger:
+        if not manual_confirmation:
+            st.warning("Confirm the manual evaluation before submitting it.")
+        else:
+            try:
+                request_dashboard_optimizer_trigger(db_path=DATABASE_FILE)
+                st.session_state["browser_optimizer_notice"] = (
+                    "Manual evaluation accepted. Results will appear after the "
+                    "extension reports them; cooldown and safety checks still apply."
+                )
+                st.rerun()
+            except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+                st.error(f"Could not request manual optimization: {error}")
+
+    _section_heading(
+        "Protected websites",
+        "Protected origins are shared with the coordinator and checked again by the extension before a discard.",
+    )
+    with st.form("browser_optimizer_protection_form"):
+        protected_origin = st.text_input(
+            "Website origin",
+            placeholder="https://example.com",
+            help="Enter an origin only, without a path, query, or fragment.",
+        )
+        protect_origin = st.form_submit_button("Protect website")
+    if protect_origin:
+        try:
+            normalized_origin = set_dashboard_protected_origin(
+                protected_origin,
+                True,
+                db_path=DATABASE_FILE,
+            )
+            st.session_state["browser_optimizer_notice"] = (
+                f"Protection added for {normalized_origin}."
+            )
+            st.rerun()
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+            st.error(f"Could not protect this website: {error}")
+
+    if state["protected_origins"]:
+        for index, origin in enumerate(state["protected_origins"]):
+            origin_column, action_column = st.columns([4, 1])
+            with origin_column:
+                st.code(origin, language=None)
+            with action_column:
+                if st.button(
+                    "Remove protection",
+                    key=f"browser_optimizer_unprotect_{index}",
+                ):
+                    try:
+                        set_dashboard_protected_origin(
+                            origin,
+                            False,
+                            db_path=DATABASE_FILE,
+                        )
+                        st.session_state["browser_optimizer_notice"] = (
+                            f"Protection removed for {origin}."
+                        )
+                        st.rerun()
+                    except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
+                        st.error(f"Could not remove website protection: {error}")
+    else:
+        st.caption("No dashboard-managed website protections.")
+
+    _section_heading(
+        "Optimization history",
+        "Success means Chrome confirmed the tab was discarded. Pending, skipped, failed, and dry-run outcomes remain distinct.",
+    )
+    if state["history"]:
+        st.dataframe(
+            pd.DataFrame(state["history"]),
+            hide_index=True,
+            width="stretch",
+        )
+    else:
+        _empty(
+            "No optimization history",
+            "Cycles and extension-reported actions will appear here.",
+        )
+    st.caption(
+        "Memory savings are not shown because reliable per-tab physical-memory "
+        "measurements are unavailable."
+    )
+
+
+def render_browser_discovery(system_metrics):
     settings = get_discovery_settings(DATABASE_FILE)
     discoveries = list_discovered_applications(
         db_path=DATABASE_FILE,
@@ -951,7 +1290,6 @@ def render_browser_discovery():
             WHERE revoked_at IS NULL LIMIT 1
             """
         ).fetchone() is not None
-    excluded = [row for row in discoveries if row["excluded_at"]]
     pending = [
         row
         for row in discoveries
@@ -1011,6 +1349,8 @@ def render_browser_discovery():
         with column:
             _kpi(label, value, "Saved discovery state", "◉", ACCENTS[0])
 
+    render_browser_optimizer_section(system_metrics)
+
     _section_heading(
         "Discovery controls",
         "Discovery starts disabled. Enable it here and separately enable consent in the browser-extension popup.",
@@ -1063,8 +1403,9 @@ def render_browser_discovery():
 
     with st.expander("Connect Chrome or Edge extension", expanded=False):
         st.markdown(
-            "1. Start Flask from the sdpmain project on port 5001 "
-            "(PowerShell: `$env:SDP_PORT=5001; python app/main.py`).\n"
+            "1. Start Flask from the project root on port 5000 "
+            "(PowerShell: `python app/main.py`; set `$env:SDP_PORT` only if you "
+            "also update the extension API address).\n"
             "2. From the sdpmain project root, run "
             "`python -m app.browser_discovery --pair` and enter the printed "
             "one-time code in the extension popup within five minutes.\n"
@@ -1221,122 +1562,90 @@ def render_multi_monitoring(snapshot, include_simulated):
     if not app_options:
         _empty("No application sources", "There are no registered applications or known demo services.")
         return
-    selected_id = st.selectbox(
-        "Application",
-        list(app_options),
-        format_func=lambda value: f"{app_options[value]} · {value}",
-    )
-    app_row = next(
-        (row for row in snapshot["applications"] if row["application_id"] == selected_id),
-        None,
-    )
-    readings = _application_telemetry(snapshot, selected_id, include_simulated)
-    if app_row is None:
-        st.info("This demo application is not registered. Metrics are unavailable, not zero.")
-        return
-    if not readings:
-        st.info("No telemetry has been recorded for this application.")
-        return
-    latest = readings[-1]
-    state = _application_state(app_row, {
-        "timestamp": latest.get("timestamp"),
-        "data": latest,
-    })
-    cols = st.columns(5)
-    cards = (
-        ("Health", state, "Latest application signal", "◉", ACCENTS[1]),
-        ("CPU", _metric_text(latest.get("cpu_usage"), "%"), "Application process metric", "▦", ACCENTS[0]),
-        ("Memory", _metric_text(latest.get("memory_usage"), "%"), "Application process metric", "▤", ACCENTS[3]),
-        ("Response time", _metric_text(latest.get("response_time_ms"), " ms"), "Latest HTTP check", "↗", ACCENTS[2]),
-        ("HTTP status", _metric_text(latest.get("http_status_code"), precision=0), "Latest response code", "⌁", ACCENTS[1]),
-    )
-    for col, card in zip(cols, cards):
-        with col:
-            _kpi(*card)
-    if str(app_row.get("application_type") or "").upper() in {
-        "HTTP_WEBSITE",
-        "HTTPS_WEBSITE",
-    }:
-        browser_metrics = sample_chrome_process_metrics()
-        st.markdown("")
-        _section_heading(
-            "Chrome process group (all tabs)",
-            "Current sample across this user's Chrome processes (all tabs); not attributable to the selected website.",
+    application_rows = []
+    for app_id in sorted(app_options, key=lambda value: (app_options[value].casefold(), value)):
+        app_row = next(
+            (row for row in snapshot["applications"] if row["application_id"] == app_id),
+            None,
         )
-        if browser_metrics["error"]:
-            st.info(browser_metrics["error"])
-        chrome_cpu, chrome_memory = st.columns(2)
-        memory_value = (
-            f"{_metric_text(browser_metrics['memory_mib'], ' MiB')}"
-            f" ({_metric_text(browser_metrics['memory_percent'], '%')})"
-            if browser_metrics["memory_mib"] is not None
-            else "—"
+        readings = _application_telemetry(snapshot, app_id, include_simulated)
+        latest = readings[-1] if readings else None
+        if app_row is not None and latest:
+            health = _application_state(app_row, {
+                "timestamp": latest.get("timestamp"),
+                "data": latest,
+            })
+        else:
+            health = "Not registered" if app_row is None else "No telemetry"
+        application_rows.append({
+            "Application": app_options[app_id],
+            "Application ID": app_id,
+            "Health": health,
+            "CPU": _metric_text(latest.get("cpu_usage"), "%") if latest else "—",
+            "Memory": _metric_text(latest.get("memory_usage"), "%") if latest else "—",
+            "Response ms": _metric_text(latest.get("response_time_ms"), " ms") if latest else "—",
+            "HTTP": _metric_text(latest.get("http_status_code"), precision=0) if latest else "—",
+        })
+
+    _section_heading(
+        "Discovered and registered applications",
+        f"{len(application_rows)} application sources are displayed together.",
+    )
+    _table(pd.DataFrame(application_rows))
+
+    for app_id in sorted(app_options, key=lambda value: (app_options[value].casefold(), value)):
+        app_row = next(
+            (row for row in snapshot["applications"] if row["application_id"] == app_id),
+            None,
         )
-        with chrome_cpu:
-            _kpi(
-                "Chrome CPU",
-                _metric_text(browser_metrics["cpu_percent"], "%"),
-                "All tabs · percent of total host CPU",
-                "▦",
-                ACCENTS[0],
+        readings = _application_telemetry(snapshot, app_id, include_simulated)
+        with st.expander(f"{app_options[app_id]} · {app_id}", expanded=False):
+            if app_row is None:
+                st.info("This demo application is not registered. Metrics are unavailable, not zero.")
+                continue
+            if str(app_row.get("application_type") or "").upper() in {
+                "HTTP_WEBSITE",
+                "HTTPS_WEBSITE",
+            }:
+                tab_metric_rows = _browser_page_metric_rows(
+                    snapshot,
+                    selected_application_id=app_id,
+                )
+                if tab_metric_rows:
+                    st.dataframe(
+                        [
+                            {
+                                key: value
+                                for key, value in row.items()
+                                if not key.startswith("_")
+                            }
+                            for row in tab_metric_rows
+                        ],
+                        hide_index=True,
+                        use_container_width=True,
+                    )
+                else:
+                    st.info("No per-tab page measurements are available for this website.")
+            if not readings:
+                st.info("No telemetry has been recorded for this application.")
+                continue
+
+            latest = readings[-1]
+            state = _application_state(app_row, {
+                "timestamp": latest.get("timestamp"),
+                "data": latest,
+            })
+            cols = st.columns(5)
+            cards = (
+                ("Health", state, "Latest application signal", "◉", ACCENTS[1]),
+                ("CPU", _metric_text(latest.get("cpu_usage"), "%"), "Application process metric", "▦", ACCENTS[0]),
+                ("Memory", _metric_text(latest.get("memory_usage"), "%"), "Application process metric", "▤", ACCENTS[3]),
+                ("Response time", _metric_text(latest.get("response_time_ms"), " ms"), "Latest HTTP check", "↗", ACCENTS[2]),
+                ("HTTP status", _metric_text(latest.get("http_status_code"), precision=0), "Latest response code", "⌁", ACCENTS[1]),
             )
-        with chrome_memory:
-            _kpi(
-                "Chrome memory",
-                memory_value,
-                f"{browser_metrics['process_count']} current-user Chrome process(es) · all tabs",
-                "▤",
-                ACCENTS[3],
-            )
-        if browser_metrics["warning"]:
-            st.caption(browser_metrics["warning"])
-    st.markdown("")
-    frame = pd.DataFrame(readings)
-    left, right = st.columns([1.4, 1])
-    with left:
-        _section_heading("Application signal history", "Null process metrics remain unavailable rather than being charted as zero.")
-        _time_series_chart(
-            frame.tail(240),
-            ["response_time_ms", "cpu_usage", "memory_usage"],
-            {
-                "response_time_ms": "#4778e8",
-                "cpu_usage": "#8158d8",
-                "memory_usage": "#159b91",
-            },
-            height=300,
-        )
-    with right:
-        _section_heading("Latest telemetry record", f"Source: {latest.get('source') or 'Unknown'}")
-        detail = {
-            "Timestamp": _time_label(latest.get("timestamp")),
-            "Availability": "Available" if latest.get("request_success") is True else "Unavailable" if latest.get("request_success") is False else "—",
-            "HTTP errors": str(latest.get("http_status_code")) if _number(latest.get("http_status_code")) is not None and _number(latest.get("http_status_code")) >= 400 else "None reported" if _number(latest.get("http_status_code")) is not None else "—",
-            "Consecutive failures": _metric_text(latest.get("consecutive_failure_count"), precision=0),
-            "Simulation marker": "Simulated" if latest.get("is_simulated") else "Normal telemetry",
-            "Error details": latest.get("error_details") or "—",
-        }
-        _table(pd.DataFrame([{"Field": key, "Value": value} for key, value in detail.items()]))
-    st.markdown("")
-    history = frame.tail(100).copy()
-    history["timestamp"] = history["timestamp"].map(_time_label)
-    history["telemetry type"] = history["is_simulated"].map(
-        lambda value: "Simulated" if value else "Normal"
-    )
-    cols = [
-        key for key in
-        ("timestamp", "source", "availability", "http_status_code", "response_time_ms", "cpu_usage", "memory_usage", "telemetry type")
-        if key in history
-    ]
-    _table(history[cols].rename(columns={
-        "timestamp": "Timestamp",
-        "source": "Source",
-        "availability": "Available",
-        "http_status_code": "HTTP",
-        "response_time_ms": "Response ms",
-        "cpu_usage": "CPU %",
-        "memory_usage": "Memory %",
-        "telemetry type": "Telemetry",
-    }))
+            for col, card in zip(cols, cards):
+                with col:
+                    _kpi(*card)
 
 
 def render_performance(snapshot, system_metrics, include_simulated):
@@ -2095,7 +2404,7 @@ def run_dashboard():
     page_renderers = {
         "Overview Dashboard": lambda: render_overview(snapshot, system_metrics, include_simulated),
         "Application Registry": lambda: render_registry(snapshot, include_simulated),
-        "Automatic Application Discovery": render_browser_discovery,
+        "Automatic Application Discovery": lambda: render_browser_discovery(system_metrics),
         "Multi-Application Monitoring": lambda: render_multi_monitoring(snapshot, include_simulated),
         "Performance Analytics": lambda: render_performance(snapshot, system_metrics, include_simulated),
         "AI Anomaly Detection": lambda: render_anomalies(snapshot, include_simulated),

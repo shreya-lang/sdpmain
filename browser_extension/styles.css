@@ -137,6 +137,18 @@ input {
   border-radius: 7px;
 }
 
+.monitor-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.monitor-toggle input {
+  width: auto;
+  margin: 0;
+}
+
 .privacy p {
   color: #53627a;
   font-size: 11px;
@@ -151,6 +163,52 @@ code {
 #message {
   min-height: 16px;
   margin-top: 10px;
+  color: #4a59bf;
+  font-size: 11px;
+}
+
+.tab-monitor-list {
+  max-height: 240px;
+  margin-top: 10px;
+  overflow-y: auto;
+}
+
+.tab-monitor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid #e8edf5;
+}
+
+.tab-monitor-details {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.tab-monitor-details strong {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.tab-monitor-details span {
+  color: #63718a;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+button.tab-protection {
+  grid-column: 2;
+  min-height: 27px;
+  padding: 4px 7px;
+  font-size: 10px;
+}
+
+#tab-monitor-message {
+  min-height: 14px;
+  margin-top: 8px;
   color: #4a59bf;
   font-size: 11px;
 }

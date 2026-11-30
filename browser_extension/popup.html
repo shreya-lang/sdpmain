@@ -42,12 +42,46 @@
       </section>
 
       <section class="controls">
-        <h2>Per-website measurements</h2>
+        <h2>Per-tab measurements</h2>
         <div class="button-row">
           <button id="enable-page-metrics" class="secondary" disabled>Authorize monitored websites</button>
           <button id="disable-page-metrics" class="quiet" disabled>Disable measurements</button>
         </div>
         <p class="hint">Page metrics are off by default. Chrome will ask for access to each registered, monitored website before collection begins. Background tabs may report less often because browsers throttle their timers.</p>
+      </section>
+
+      <section class="controls">
+        <h2>Browser optimization</h2>
+        <p id="browser-optimizer-status" class="hint">Disabled</p>
+        <button id="toggle-browser-optimizer" class="secondary" disabled>Enable browser optimization</button>
+        <p id="browser-optimizer-history" class="hint">No optimization actions recorded.</p>
+        <p class="hint">When enabled, the extension sends origin-only tab snapshots and polls authenticated commands. Chrome actions are performed only by this extension.</p>
+        <div class="autonomous-settings">
+          <label class="monitor-toggle"><input id="autonomous-optimizer-enabled" type="checkbox"> Enable autonomous optimization</label>
+          <label class="monitor-toggle"><input id="optimizer-dry-run" type="checkbox"> Dry run only (recommended before enabling discards)</label>
+          <label>CPU pressure threshold (%) <input id="optimizer-cpu-threshold" type="number" min="50" max="100" step="1"></label>
+          <label>RAM pressure threshold (%) <input id="optimizer-memory-threshold" type="number" min="50" max="100" step="1"></label>
+          <label>Consecutive pressure samples <input id="optimizer-consecutive-samples" type="number" min="3" max="20" step="1"></label>
+          <label>Cooldown (seconds) <input id="optimizer-cooldown-seconds" type="number" min="60" max="3600" step="30"></label>
+          <label>Maximum actions per cycle <input id="optimizer-max-actions" type="number" min="1" max="10" step="1"></label>
+          <button id="save-autonomous-settings" class="secondary" disabled>Save autonomous settings</button>
+          <button id="trigger-autonomous-optimization" class="quiet" disabled>Run one optimization evaluation</button>
+          <p id="autonomous-optimizer-status" class="hint">Autonomous optimization is disabled.</p>
+        </div>
+        <p class="hint">Autonomy is disabled by default. It uses sustained system CPU/RAM pressure, never JavaScript heap readings. The extension rechecks each tab and its protections before discarding; active, pinned, audible, discarded, restricted, stale, or changed tabs are skipped.</p>
+      </section>
+
+      <section class="controls">
+        <h2>Chrome tab state</h2>
+        <p id="tab-monitor-permission" class="hint">Tab access has not been granted.</p>
+        <button id="refresh-tab-monitor" class="secondary">Grant access and refresh tab state</button>
+        <label class="monitor-toggle"><input id="tab-monitoring-enabled" type="checkbox"> Automatically refresh tab state each minute</label>
+        <p class="hint">Current tab metadata is stored locally. If browser optimization is enabled, only origin-based tab metadata is sent to the local backend; no page content, titles, paths, or browsing history are collected.</p>
+        <p class="hint">Tab refresh, protection, and direct discard work locally. Queued discard commands use the authenticated Flask connection.</p>
+        <div id="tab-monitor-list" class="tab-monitor-list" aria-live="polite"></div>
+        <button id="discard-eligible-tabs" class="quiet" disabled>Discard eligible inactive tabs</button>
+        <button id="clear-tab-protections" class="quiet" disabled>Clear all tab protections</button>
+        <p id="tab-monitor-message" role="status"></p>
       </section>
 
       <section class="pairing">
@@ -60,7 +94,7 @@
 
       <section class="privacy">
         <h2>Privacy</h2>
-        <p>Discovery sends only a site origin and hostname. Page measurements are separately opt-in and limited to monitored websites you authorize. They send the origin, JavaScript heap usage when available, and 30-second main-thread long-task counts and duration. Page paths, content, cookies, passwords, forms, and login tokens are not collected. These values are not total website RAM or CPU. Private browsing is disabled.</p>
+        <p>Discovery sends only a site origin and hostname. Page measurements are separately opt-in and limited to monitored websites you authorize. Each reading includes an opaque tab ID so tabs can be shown separately, plus the origin, JavaScript heap usage when available, and 30-second main-thread long-task counts and duration. Tab titles, page paths, content, cookies, passwords, forms, and login tokens are not collected. These values are not total tab RAM or CPU. Private browsing is disabled.</p>
       </section>
       <p id="message" role="status"></p>
     </main>

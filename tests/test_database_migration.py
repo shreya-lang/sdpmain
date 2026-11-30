@@ -24,6 +24,14 @@ EXPECTED_PHASE_ONE_TABLES = {
     "simulation_events",
     "incidents",
     "incident_events",
+    "browser_optimizer_settings",
+    "browser_tab_snapshots",
+    "browser_optimization_commands",
+    "browser_optimization_actions",
+    "browser_optimizer_control",
+    "browser_optimizer_protected_origins",
+    "browser_optimization_cycles",
+    "browser_optimization_events",
 }
 
 
@@ -39,6 +47,84 @@ class DatabaseMigrationTests(unittest.TestCase):
         initialize_database(self.database)
         names = set(table_names(self.database))
         self.assertTrue(EXPECTED_PHASE_ONE_TABLES.issubset(names))
+
+    def test_phase_two_optimizer_records_survive_additive_phase_three_migration(self):
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                """
+                CREATE TABLE browser_optimization_commands (
+                    command_id TEXT PRIMARY KEY,
+                    extension_id TEXT NOT NULL,
+                    operation TEXT NOT NULL,
+                    tab_id INTEGER NOT NULL,
+                    origin TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    result_code TEXT,
+                    created_at TEXT NOT NULL,
+                    claimed_at TEXT,
+                    completed_at TEXT,
+                    UNIQUE (extension_id, command_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO browser_optimization_commands (
+                    command_id, extension_id, operation, tab_id, origin,
+                    status, created_at
+                ) VALUES (
+                    'existing-command', 'extension-id', 'discard_tab', 41,
+                    'https://example.test', 'pending',
+                    '2026-11-29T12:00:00+00:00'
+                )
+                """
+            )
+
+        initialize_database(self.database)
+
+        with sqlite3.connect(self.database) as connection:
+            command = connection.execute(
+                """
+                SELECT command_id, status, source, expected_last_accessed
+                FROM browser_optimization_commands
+                WHERE command_id = 'existing-command'
+                """
+            ).fetchone()
+            command_columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(browser_optimization_commands)"
+                ).fetchall()
+            }
+            control = connection.execute(
+                """
+                SELECT enabled, dry_run, cpu_threshold, memory_threshold
+                FROM browser_optimizer_control WHERE control_id = 1
+                """
+            ).fetchone()
+            cycle_columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(browser_optimization_cycles)"
+                ).fetchall()
+            }
+
+        self.assertEqual(
+            command,
+            ("existing-command", "pending", "manual", None),
+        )
+        self.assertTrue(
+            {
+                "source",
+                "expected_last_accessed",
+                "cycle_id",
+                "trigger_cpu",
+                "trigger_memory",
+                "trigger_available_memory_mb",
+            }.issubset(command_columns)
+        )
+        self.assertEqual(control, (0, 1, 85.0, 85.0))
+        self.assertIn("evaluation_started_at", cycle_columns)
 
     def test_existing_legacy_incident_records_are_preserved(self):
         with sqlite3.connect(self.database) as connection:

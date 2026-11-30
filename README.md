@@ -5,21 +5,58 @@ An AI operations platform for system monitoring, multivariate anomaly detection,
 root-cause analysis, incident management, predictive health trends, dependency
 mapping, and safe recovery.
 
-## Run locally
+## Architecture
+
+- `app/main.py` runs the Flask API on loopback (`127.0.0.1:5000` by default).
+- `app/monitor.py` collects host and registered-application telemetry and
+  coordinates anomaly detection, incident handling, RCA, recovery, and the
+  opt-in browser optimizer.
+- SQLite stores application, incident, telemetry, browser pairing, and optimizer
+  state. The legacy system time series is also written to `data/metrics.csv`.
+- `dashboard/app.py` runs the existing Streamlit operations dashboard; its
+  pages use the shared database and existing application services.
+- `browser_extension/` contains the Manifest V3 Chrome/Edge extension. It sends
+  only origin-level discovery and tab-state metadata after the relevant user
+  opt-ins. The Python backend queues commands; only the extension can call
+  Chrome tab APIs.
+- `testing_website/` contains bounded, loopback-only demo services and
+  simulations.
+
+## Requirements and installation
+
+Use Python 3.11 and install the dependencies listed in `requirements.txt`.
+Node.js is needed only for the browser-extension test. Chrome or Edge is needed
+to load and manually exercise the extension.
+
+From PowerShell at the repository root:
 
 ```powershell
-python -m pip install -r requirements.txt
-python app/main.py
-python app/monitor.py
-python -m streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501
-python -m streamlit run testing_website/test_app.py --server.address 127.0.0.1 --server.port 8502
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Run each long-lived command in its own terminal. `app/monitor.py` is required
-for live dashboard telemetry; without it, the dashboard shows the latest saved
-reading as stale and pauses live alerts. CPU, memory, and disk readings are
-normal through 91%, warning above 91% through 94.9%, and critical at 95% or
-higher.
+If `py -3.11` is unavailable, create the environment with the full path to a
+locally installed Python 3.11 executable. Use that environment's
+`.\.venv\Scripts\python.exe` for the commands below; a virtual environment
+created under another Windows user account may contain an invalid interpreter
+path.
+
+## Run locally
+
+Run each long-lived process in a separate PowerShell terminal. The backend and
+extension must use the same port; the default is 5000.
+
+```powershell
+.\.venv\Scripts\python.exe app\main.py
+.\.venv\Scripts\python.exe app\monitor.py
+.\.venv\Scripts\python.exe -m streamlit run dashboard\app.py --server.address 127.0.0.1 --server.port 8501
+.\.venv\Scripts\python.exe -m streamlit run testing_website\test_app.py --server.address 127.0.0.1 --server.port 8502
+```
+
+The demo service on port 8502 is optional. `app/monitor.py` is required for live
+dashboard telemetry; without it, the dashboard shows the latest saved reading
+as stale and pauses live alerts. CPU, memory, and disk readings are normal
+through 91%, warning above 91% through 94.9%, and critical at 95% or higher.
 The monitor also collects HTTP/HTTPS telemetry for registered, enabled
 applications into the shared SQLite database. The legacy Flask monitor remains
 the sole monitor for the built-in Flask application; other registered
@@ -149,7 +186,8 @@ extension consent are both disabled until the user explicitly enables them.
 Manual Application Registry entry remains available.
 
 1. Start the Flask service and dashboard using the local run instructions.
-2. From the repository root, run `python -m app.browser_discovery --pair`.
+2. From the repository root, run
+   `.\.venv\Scripts\python.exe -m app.browser_discovery --pair`.
    Enter the one-time pairing code printed in the terminal into the extension
    popup within five minutes.
 3. Open `chrome://extensions` in Chrome or `edge://extensions` in Edge, enable
@@ -162,12 +200,86 @@ Manual Application Registry entry remains available.
    be monitored. Both settings default to off. When automatic registration is
    off, new sites remain pending until approved.
 
-The extension requests only `webNavigation` and `storage`, plus access to the
-local Flask API at `127.0.0.1:5000`. Pairing uses a short-lived, single-use
-code; the database stores its hash and the paired extension token hash. The
-token itself is stored in the browser's extension storage. The Flask discovery
-API accepts requests only from loopback and the paired extension origin, and
-limits request rates.
+The extension uses `webNavigation`, `storage`, and `scripting`, plus access to
+the local Flask API at `127.0.0.1:5000`. Open-tab access and access to monitored
+website pages are optional and requested only after the user initiates a scan
+or authorizes page measurements. Pairing uses a short-lived, single-use code;
+the database stores its hash and the paired extension token hash. The token
+itself is stored in the browser's extension storage. The Flask discovery API
+accepts requests only from loopback and the paired extension origin. If Chrome
+omits the `Origin` header, the API identifies the paired extension by its
+bearer token; rate limits still apply.
+
+Separately authorized page measurements are reported per tab. They include an
+opaque tab ID, the site origin, JavaScript heap usage when available, and
+30-second main-thread long-task counts and duration. Tab titles and full URLs
+are not collected. JavaScript heap is not total tab memory, and long-task
+duration is not CPU usage; Chrome process CPU and resident memory remain
+all-tabs aggregates because processes can be shared across tabs.
+
+The extension's **Chrome tab state** section separately requests optional tab
+access before collecting current HTTP(S) tab IDs, origins, active/pinned/audible/
+discarded state, Chrome loading status, and `lastAccessed` when Chrome supplies
+it. These snapshots stay in extension-local storage and are refreshed about
+once per minute only after **Automatically refresh tab state each minute** is
+explicitly enabled; it is off by default. A manual refresh collects one snapshot.
+Tab state remains local unless Browser optimization is explicitly enabled. A
+user can protect an individual tab ID or all tabs for a website origin.
+Discarding is manual and requires confirmation; only inactive, unpinned, silent,
+non-discarded, complete HTTP(S) tabs without a matching protection are
+considered. State and protection are rechecked before Chrome's discard API is
+called, and discarded state is verified afterward. No tab is closed and no
+Chrome process is stopped.
+
+Browser optimization and autonomous optimization are both disabled by default.
+When browser optimization is enabled in the extension popup, the extension sends
+origin-only tab snapshots and polls authenticated commands. Phase 2 manual
+`discard_tab` commands remain available from the popup and require confirmation.
+The backend never directly controls Chrome.
+
+Autonomous optimization requires a separate explicit opt-in in the extension
+popup. It uses system CPU utilization, physical memory utilization, and available
+physical memory from the existing five-second monitor; it does not use JavaScript
+heap measurements as physical tab memory. Defaults are 85% CPU or RAM pressure,
+three consecutive pressure samples, a five-minute cooldown, and at most three
+tab actions per cycle. Available physical memory at or below 1 GiB is treated as
+additional RAM pressure. Dry-run mode is enabled by default and records eligible
+candidates without sending Chrome commands. Turning off dry-run requires
+confirmation.
+
+The coordinator selects fresh snapshots for inactive, unpinned, silent,
+unprotected, undiscarded, complete HTTP(S) tabs, preferring the oldest
+`lastAccessed` value when Chrome supplies one. Before any autonomous discard, the
+extension verifies the command is recent, the backend is still connected and
+enabled, the tab origin and state still match, and available user protections
+still permit the action. It then uses `chrome.tabs.discard()`, verifies
+`discarded` state, and reports the result. Stale snapshots, pending commands,
+changed last-accessed state, and lost extension connectivity fail closed.
+Optimization cycles observe subsequent system samples to record whether pressure
+improved. Action audit records include origin, tab ID, triggering CPU/RAM/
+available-memory measurements, attempt status, outcome, and a non-sensitive
+failure reason; no full URLs or page contents are stored.
+
+The existing Streamlit **Automatic Application Discovery** page includes a
+**Browser resource optimization** section for status, fresh tab counts, current
+host pressure, history, thresholds, cooldown, action limits, dry-run, and
+explicit enable/disable controls. Manual evaluations require confirmation.
+Dashboard-managed protected origins are stored as origins only, excluded from
+coordinator candidates, and rechecked by the extension before execution.
+Successful history entries appear only after Chrome confirms the tab is
+discarded; memory savings are not estimated.
+
+The authenticated optimizer API is rooted at `/api/browser-optimizer`:
+`GET /status`, `POST /settings` (`{"enabled": bool}`), `POST /snapshots`,
+`GET /commands`, `POST /commands` to queue a `discard_tab`,
+`POST /commands/results`, and `GET /history`. Autonomy adds `GET
+/autonomous/status`, `POST /autonomous/settings`, and `POST
+/autonomous/trigger`. Requests use the existing paired-extension bearer token
+and loopback restrictions. Snapshot payloads are limited to 1,000 tabs and
+256 KiB; only canonical origins are accepted, never full URLs. The additive
+SQLite tables `browser_optimizer_control`, `browser_optimization_cycles`, and
+`browser_optimization_events` store opt-in settings, cycle evaluations, and
+action audit data.
 
 Discovered websites are stored in the existing SQLite application registry as
 external HTTP/HTTPS websites. They never receive process-monitoring or
@@ -194,5 +306,66 @@ history; it never stores full browser URLs.
 The dashboard is a read-only operations view in the cloud. Local Flask metrics,
 system monitoring, workload tests, and service restarts require the application
 to run on a local host or server where the Python processes are available.
-=======
-# SDP_main
+
+## Verification commands
+
+Run the Python suite and the extension's Node.js tests from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+node --test tests\browser_extension_tab_monitor.test.js
+node --check browser_extension\background.js
+.\.venv\Scripts\python.exe -c "import json; json.load(open(r'browser_extension\manifest.json', encoding='utf-8'))"
+```
+
+The Python suite uses temporary databases for migration and optimizer tests.
+The extension tests use mocks; they do not replace manual testing in Chrome or
+Edge.
+
+## College demonstration workflow
+
+1. Start Flask, the system monitor, and the Streamlit dashboard in separate
+   terminals. Optionally start the local demo application on port 8502.
+2. Load `browser_extension/` as an unpacked extension, generate a pairing code
+   with the command above, and enter it in the extension popup.
+3. Explicitly enable discovery in the dashboard and consent in the extension.
+   Visit a public HTTP(S) site and verify that discovery records an origin, not
+   its path or query string. Page measurements require a separate website
+   authorization.
+4. Open **Automatic Application Discovery** and review the **Browser resource
+   optimization** section. Refresh tab state and add protections before any
+   action. Enable browser optimization and autonomous optimization only when
+   demonstrating those controls; leave dry-run on first and confirm a manual
+   evaluation.
+5. To demonstrate pressure handling without stressing the presentation
+   computer or discarding live tabs, run the coordinator's simulated-pressure
+   tests. For a live discard demonstration, use disposable inactive tabs,
+   verify their origins and protections, disable dry-run only after review,
+   and confirm the action in the dashboard.
+6. Show the action history and distinguish verified discards from dry-run,
+   attempted, and failed actions. Do not claim a measured memory saving:
+   per-tab physical RAM is not available from this implementation.
+
+## Known limitations
+
+- Automated tests do not load a real browser extension or exercise a live Chrome
+  profile. Pairing, consent prompts, optional permissions, and discard behavior
+  need final manual verification in Chrome or Edge.
+- Browser optimization is disabled by default and requires explicit extension
+  and dashboard opt-ins. Dry-run is enabled by default; extension
+  disconnection, stale tab state, and changed tab protections fail closed.
+- The optimizer requests tab discard through the paired extension and never
+  closes tabs or terminates Chrome. Discarding can free resources when Chrome
+  later unloads a tab, but the platform does not measure per-tab physical RAM
+  or report estimated savings as measured results.
+- Browser metrics are scoped to one local browser profile and one paired
+  extension. JavaScript heap and long-task measurements are not physical RAM
+  or total browser CPU measurements.
+- The current Streamlit runtime reports a deprecation warning for
+  `use_container_width`; it still runs in the tested environment, but a future
+  Streamlit upgrade may require replacing it with the newer `width` argument.
+- Website discovery and health checks are origin-only and unauthenticated;
+  sites requiring browser credentials may be unavailable to the backend.
+- Application-specific anomaly models need at least 100 usable readings.
+  Detection, RCA, and recovery outcomes depend on available telemetry and
+  configured policy; a test or simulation report identifies incomplete stages.
